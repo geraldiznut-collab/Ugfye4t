@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="Web Browser">
+    <title>iPad Web Browser</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            -webkit-tap-highlight-color: transparent;
+        }
+        
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', sans-serif;
+            height: 100vh;
+            overflow: hidden;
+            background: #000;
+        }
+        
+        .browser-container {
+            display: flex;
+            flex-direction: column;
+            height: 100vh;
+            background: #1c1c1e;
+        }
+        
+        .navbar {
+            background: #2c2c2e;
+            padding: 12px;
+            display: flex;
+            gap: 10px;
+            align-items: center;
+            border-bottom: 1px solid #3a3a3c;
+            flex-shrink: 0;
+        }
+        
+        .nav-btn {
+            background: #3a3a3c;
+            border: none;
+            padding: 10px 16px;
+            cursor: pointer;
+            border-radius: 8px;
+            font-size: 18px;
+            color: #007aff;
+            min-width: 44px;
+            min-height: 44px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            transition: background 0.2s;
+        }
+        
+        .nav-btn:active {
+            background: #48484a;
+        }
+        
+        .nav-btn:disabled {
+            color: #636366;
+        }
+        
+        .url-container {
+            flex: 1;
+            position: relative;
+        }
+        
+        .url-bar {
+            width: 100%;
+            padding: 12px 16px;
+            background: #3a3a3c;
+            border: none;
+            border-radius: 10px;
+            font-size: 16px;
+            color: #fff;
+        }
+        
+        .url-bar::placeholder {
+            color: #8e8e93;
+        }
+        
+        .content-area {
+            flex: 1;
+            position: relative;
+            overflow: hidden;
+            background: #fff;
+        }
+        
+        .web-view {
+            width: 100%;
+            height: 100%;
+            border: none;
+            background: #fff;
+        }
+        
+        .loading-bar {
+            position: absolute;
+            top: 0;
+            left: 0;
+            height: 3px;
+            background: #007aff;
+            width: 0%;
+            transition: width 0.3s;
+            display: none;
+        }
+        
+        .loading-bar.active {
+            display: block;
+        }
+        
+        .status-message {
+            position: absolute;
+            bottom: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: rgba(0, 0, 0, 0.8);
+            color: white;
+            padding: 12px 20px;
+            border-radius: 8px;
+            font-size: 14px;
+            display: none;
+            z-index: 1000;
+        }
+        
+        .status-message.show {
+            display: block;
+        }
+        
+        .menu-btn {
+            background: #3a3a3c;
+            border: none;
+            padding: 10px;
+            cursor: pointer;
+            border-radius: 8px;
+            font-size: 24px;
+            color: #007aff;
+            min-width: 44px;
+            min-height: 44px;
+        }
+        
+        .tabs-btn {
+            background: #3a3a3c;
+            border: none;
+            padding: 8px 12px;
+            cursor: pointer;
+            border-radius: 6px;
+            font-size: 14px;
+            color: #007aff;
+            min-width: 44px;
+            min-height: 44px;
+        }
+        
+        /* iOS-specific touch improvements */
+        @supports (-webkit-touch-callout: none) {
+            .nav-btn, .menu-btn, .tabs-btn {
+                -webkit-touch-callout: none;
+                -webkit-user-select: none;
+                user-select: none;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="browser-container">
+        <div class="navbar">
+            <button class="nav-btn" id="backBtn" disabled>←</button>
+            <button class="nav-btn" id="forwardBtn" disabled>→</button>
+            <div class="url-container">
+                <input type="url" 
+                       class="url-bar" 
+                       id="urlBar" 
+                       placeholder="Search or enter website"
+                       autocomplete="off"
+                       autocorrect="off"
+                       autocapitalize="off">
+            </div>
+            <button class="nav-btn" id="reloadBtn">⟳</button>
+        </div>
+        
+        <div class="content-area">
+            <div class="loading-bar" id="loadingBar"></div>
+            <iframe id="webView" 
+                    class="web-view" 
+                    sandbox="allow-same-origin allow-scripts allow-popups allow-forms"
+                    src="about:blank"></iframe>
+        </div>
+        
+        <div class="status-message" id="statusMessage"></div>
+    </div>
+    
+    <script>
+        // Browser state
+        let history = [];
+        let historyIndex = -1;
+        let currentUrl = '';
+        
+        // DOM elements
+        const urlBar = document.getElementById('urlBar');
+        const webView = document.getElementById('webView');
+        const backBtn = document.getElementById('backBtn');
+        const forwardBtn = document.getElementById('forwardBtn');
+        const reloadBtn = document.getElementById('reloadBtn');
+        const loadingBar = document.getElementById('loadingBar');
+        const statusMessage = document.getElementById('statusMessage');
+        
+        // Show status message
+        function showStatus(message, duration = 3000) {
+            statusMessage.textContent = message;
+            statusMessage.classList.add('show');
+            setTimeout(() => {
+                statusMessage.classList.remove('show');
+            }, duration);
+        }
+        
+        // Update navigation buttons
+        function updateNavButtons() {
+            backBtn.disabled = historyIndex <= 0;
+            forwardBtn.disabled = historyIndex >= history.length - 1;
+        }
+        
+        // Navigate to URL
+        function navigate(url, addToHistory = true) {
+            // Handle search vs URL
+            if (!url.includes('.') && !url.startsWith('http')) {
+                url = 'https://www.google.com/search?q=' + encodeURIComponent(url);
+            } else if (!url.startsWith('http://') && !url.startsWith('https://')) {
+                url = 'https://' + url;
+            }
+            
+            // Show loading
+            loadingBar.classList.add('active');
+            loadingBar.style.width = '30%';
+            
+            try {
+                webView.src = url;
+                currentUrl = url;
+                urlBar.value = url;
+                
+                if (addToHistory) {
+                    // Remove forward history
+                    history = history.slice(0, historyIndex + 1);
+                    history.push(url);
+                    historyIndex = history.length - 1;
+                }
+                
+                updateNavButtons();
+                
+                // Simulate loading progress
+                setTimeout(() => {
+                    loadingBar.style.width = '60%';
+                }, 200);
+                
+            } catch (error) {
+                showStatus('❌ Cannot load this page');
+                loadingBar.classList.remove('active');
+            }
+        }
+        
+        // Event listeners
+        urlBar.addEventListener('keypress', (e) => {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                urlBar.blur(); // Hide keyboard on iPad
+                navigate(urlBar.value);
+            }
+        });
+        
+        backBtn.addEventListener('click', () => {
+            if (historyIndex > 0) {
+                historyIndex--;
+                navigate(history[historyIndex], false);
+            }
+        });
+        
+        forwardBtn.addEventListener('click', () => {
+            if (historyIndex < history.length - 1) {
+                historyIndex++;
+                navigate(history[historyIndex], false);
+            }
+        });
+        
+        reloadBtn.addEventListener('click', () => {
+            if (currentUrl) {
+                webView.src = webView.src;
+                loadingBar.classList.add('active');
+                loadingBar.style.width = '30%';
+            }
+        });
+        
+        // Handle iframe load
+        webView.addEventListener('load', () => {
+            loadingBar.style.width = '100%';
+            setTimeout(() => {
+                loadingBar.classList.remove('active');
+                loadingBar.style.width = '0%';
+            }, 200);
+            
+            // Try to update URL (will fail for cross-origin)
+            try {
+                if (webView.contentWindow.location.href !== 'about:blank') {
+                    urlBar.value = webView.contentWindow.location.href;
+                    currentUrl = webView.contentWindow.location.href;
+                }
+            } catch (e) {
+                // Cross-origin - URL bar already has the correct value
+            }
+        });
+        
+        // Handle URL bar focus (for better mobile experience)
+        urlBar.addEventListener('focus', function() {
+            this.select();
+        });
+        
+        // Prevent zoom on double tap
+        let lastTouchEnd = 0;
+        document.addEventListener('touchend', (e) => {
+            const now = Date.now();
+            if (now - lastTouchEnd <= 300) {
+                e.preventDefault();
+            }
+            lastTouchEnd = now;
+        }, false);
+        
+        // Show welcome message
+        showStatus('⚠️ Note: Many sites block iframe embedding', 5000);
+    </script>
+</body>
+</html>
